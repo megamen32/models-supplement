@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { mergeArena, parseAlpacaCsv, parseArenaLeaderboard } from "../src/arena";
+import { boardStat, mergeArena, parseAlpacaCsv, parseArenaLeaderboard } from "../src/arena";
 import { parseRouterAICatalog } from "../src/routerai";
 
 import rows from "./arena-rows.json";
+import { lastOkAt } from "../src/source";
 import { buildCodingBenchmarkManifest } from "../src/coding-benchmarks";
 
 test("Arena groups efforts, keeps named modes separate and preserves signed agent scores", () => {
@@ -24,6 +25,20 @@ test("Arena groups efforts, keeps named modes separate and preserves signed agen
   expect(out.models[id].agent).toEqual(agent[id].arena_agent);
   expect(out.models[id].coding).toBeUndefined();
   expect(out.coverage[id]).toMatchObject({ rated: true, scored: false });
+});
+
+test("the pages of an Arena board count as one stat, so freshness survives paging", () => {
+  const page = (o = {}) => ({ name: "arena:text", url: "u", fetched_at: "t", duration_ms: 2, bytes: 10, sha256: "a", ok: true, ...o });
+  expect(boardStat("text", [page()])).toEqual(page());
+  expect(boardStat("text", [page(), page({ sha256: "b" })])).toMatchObject({ name: "arena:text", ok: true, bytes: 20, duration_ms: 4 });
+  expect(boardStat("text", [page(), page({ ok: false, error: "HTTP 500" })])).toMatchObject({ ok: false, error: "HTTP 500" });
+  const names = ["text", "code", "webdev", "agent"] as const;
+  const sources = names.map((n) => boardStat(n, [page(), page()]));
+  expect(lastOkAt({ generated_at: "g", models: {}, provenance: { sources } }, "arena")).toBeDefined();
+});
+
+test("an Agent row without sessions is no rating", () => {
+  expect(parseArenaLeaderboard("agent", [{ ...rows.agent[0], session_count: 0 }])).toEqual({});
 });
 
 test("alpaca csv rows parse to lc winrate keyed by the raw name; no suffix stripping", () => {

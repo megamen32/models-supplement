@@ -32,7 +32,7 @@ export function parseArenaLeaderboard(board: Board, rows: Row[], fetched_at?: st
     if (!id || !Number.isFinite(r.rank)) continue;
     const common = { model_name: r.model_name, effort: suffix?.[1] ?? null, rank: r.rank, date: r.leaderboard_publish_date };
     if (board === "agent") {
-      if (!("score" in r) || !Number.isFinite(r.score)) continue;
+      if (!("score" in r) || !Number.isFinite(r.score) || !(r.session_count > 0)) continue;
       const variant = { ...common, score: r.score, score_ci_lower: r.score_ci_lower, score_ci_upper: r.score_ci_upper,
         session_count: r.session_count, cost_per_task_usd: r.cost_per_task_p50, output_tokens_per_task: r.output_tokens_per_task_p50 };
       const entry = result[id] ??= {};
@@ -68,6 +68,16 @@ export function mergeArena(parts: Record<string, ArenaEntry>[]) {
   return records;
 }
 
+/** Pure: the pages of one board as one stat, as SOURCE_STAT_NAMES counts one per board. */
+export function boardStat(board: Board, pages: FetchStat[]): FetchStat {
+  const error = pages.find((p) => p.error)?.error;
+  return { ...pages[0], name: `arena:${board}`, ok: pages.every((p) => p.ok),
+    bytes: pages.reduce((sum, p) => sum + p.bytes, 0),
+    duration_ms: pages.reduce((sum, p) => sum + p.duration_ms, 0),
+    sha256: pages.length === 1 ? pages[0].sha256 : sha256(pages.map((p) => p.sha256).join("\n")),
+    ...(error ? { error } : {}) };
+}
+
 async function fetchBoard(board: Board) {
   const stats: FetchStat[] = [];
   const rows: Row[] = [];
@@ -98,7 +108,7 @@ async function fetchBoard(board: Board) {
     }
   }
   console.log(`[arena] ${board}: ${rows.length} rows`);
-  return { stats, records: parseArenaLeaderboard(board, rows, stats[0].fetched_at) };
+  return { stats: [boardStat(board, stats)], records: parseArenaLeaderboard(board, rows, stats[0].fetched_at) };
 }
 
 export async function fetchArena(): Promise<SourceResult<Record<string, ArenaEntry>>> {

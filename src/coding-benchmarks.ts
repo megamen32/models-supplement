@@ -268,7 +268,7 @@ export function buildCodingBenchmarkManifest(
   const sourceText = JSON.stringify(supplement, null, 2);
   const sourceFetches = (supplement.provenance?.sources ?? [])
     .filter((entry) =>
-      entry.name === "arena:agent" ||
+      entry.name.startsWith("arena:") ||
       entry.name === "cais_dashboard" ||
       entry.name === "swe_bench_leaderboard" ||
       entry.name === "hle_api" ||
