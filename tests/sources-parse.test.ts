@@ -1,20 +1,29 @@
 import { expect, test } from "bun:test";
-import { parseAlpacaCsv, parseArenaLeaderboard } from "../src/arena";
+import { mergeArena, parseAlpacaCsv, parseArenaLeaderboard } from "../src/arena";
 import { parseRouterAICatalog } from "../src/routerai";
 
-test("arena rows keep real elo and are keyed by vendor-stripped lower-case name; no fuzzy aliases", () => {
-  const out = parseArenaLeaderboard("text", {
-    meta: { leaderboard: "text", model_count: 2, last_updated: "d" },
-    models: [
-      { rank: 1, model: "claude-opus-4-6", vendor: "Anthropic", score: 1500, ci: 5, votes: 9000, license: "prop" },
-      { rank: 2, model: "gpt-5", vendor: "OpenAI", score: 1400, ci: 5, votes: 100, license: "prop" },
-    ],
-  });
-  expect(Object.keys(out).sort()).toEqual(["claude-opus-4-6", "gpt-5"]);
-  expect(out["claude-opus-4-6"].elo).toBe(1500);
-  expect(out["claude-opus-4-6"].confidence).toBe("high");
-  expect(out["gpt-5"].confidence).toBe("low");
-  expect(out["claude-opus-4-6"].alpaca_lc).toBeUndefined();
+import rows from "./arena-rows.json";
+import { buildCodingBenchmarkManifest } from "../src/coding-benchmarks";
+
+test("Arena groups efforts, keeps named modes separate and preserves signed agent scores", () => {
+  const agent = parseArenaLeaderboard("agent", rows.agent.toReversed());
+  const id = "openai/gpt-6.3-astra";
+  expect(agent[id].arena_agent).toMatchObject({ rank: 2, effort: "Max", of: rows.agent.length });
+  expect(agent[id].arena_agent!.variants).toHaveLength(2);
+  expect(agent[id].arena_agent!.cost_per_task_usd).toBeCloseTo(3.95);
+  expect(agent["openai/gpt-6-luna"].arena_agent!.score).toBeCloseTo(-0.008, 3);
+  const text = parseArenaLeaderboard("text", [...rows.text, { ...rows.text[0], organization: "moonshot", model_name: "Kimi K2.5 (Instant)" }]);
+  expect(text["moonshotai/kimi-k2.5-instant"].arena!.effort).toBeNull();
+  expect(text["anthropic/claude-sonnet-5.5"].arena!.effort).toBe("xHigh");
+  expect(text[id].arena!.elo).toBe(rows.text[0].rating);
+  const merged = mergeArena([text, parseArenaLeaderboard("code", rows.text), parseArenaLeaderboard("webdev", rows.text), agent]);
+  expect(merged[id].arena!.leaderboard).toBe("code");
+  expect(merged[id].arena!.variants!.map(v => v.leaderboard)).toEqual(["code", "text"]);
+  expect(merged[id].arena_webdev!.elo).toBe(rows.text[0].rating);
+  const out = buildCodingBenchmarkManifest({ generated_at: "t", models: { [id]: { canonical_id: id, benchmark_sources: [], ...agent[id] } } }, { generatedAt: "t" });
+  expect(out.models[id].agent).toEqual(agent[id].arena_agent);
+  expect(out.models[id].coding).toBeUndefined();
+  expect(out.coverage[id]).toMatchObject({ rated: true, scored: false });
 });
 
 test("alpaca csv rows parse to lc winrate keyed by the raw name; no suffix stripping", () => {

@@ -46,7 +46,7 @@ const AUXILIARY_NAMES: Record<string, string> = {
   terminal_bench: "Terminal-Bench 2.1",
 };
 
-type CodingModel = Pick<ModelEntry, "canonical_id" | "display_name"> & Partial<
+type CodingModel = Pick<ModelEntry, "canonical_id" | "display_name" | "arena_agent"> & Partial<
   Pick<
     ModelEntry,
     | "swebench_pro"
@@ -105,9 +105,10 @@ export const MIN_BENCHMARK_MODELS = 5;
 
 /** Current flagships whose coding score a reader will look for. */
 export const COVERAGE_FLAGSHIPS = [
-  "anthropic/claude-fable-5.2", "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5",
-  "anthropic/claude-haiku-5.5", "openai/gpt-6-astra", "openai/gpt-6.1-sol", "openai/gpt-6.1-terra",
-  "openai/gpt-6-luna", "z-ai/glm-5.3", "z-ai/glm-5.3-flash", "x-ai/grok-4.7", "minimax/minimax-m3.1-flash",
+  "anthropic/claude-fable-5.2", "anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6",
+  "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5", "openai/gpt-6.3-astra",
+  "openai/gpt-6.1-terra", "openai/gpt-6-luna", "z-ai/glm-5.4", "z-ai/glm-5.3-flash",
+  "minimax/minimax-m4", "minimax/minimax-m3.1-flash",
 ] as const;
 
 const SCAFFOLD_PATTERNS: RegExp[] = [
@@ -195,7 +196,8 @@ export function buildCodingBenchmarkManifest(
     const model = supplement.models[canonicalId];
     if (!model) continue;
     const benchmarks = scoresOf(model);
-    if (Object.keys(benchmarks).length === 0) continue;
+    const agent = model.arena_agent;
+    if (!agent && Object.keys(benchmarks).length === 0) continue;
     const displayName = model.display_name?.trim() || canonicalId;
     if (isScaffold(canonicalId, displayName)) {
       scaffolds.push({ canonical_id: canonicalId, display_name: displayName, benchmarks });
@@ -210,6 +212,7 @@ export function buildCodingBenchmarkManifest(
         const key = Object.keys(AUXILIARY_NAMES).find((candidate) => benchmarks[candidate]);
         return key ? { key, benchmark: AUXILIARY_NAMES[key]!, score: benchmarks[key]! } : null;
       })();
+    if (agent) sourceUrls.arena_agent = agent.source_url;
     if (selected) {
       const url = sourceUrl(selected.key as keyof typeof CODING_BENCHMARK_SOURCES, supplement.sources);
       sourceUrls[selected.key] = url;
@@ -225,7 +228,10 @@ export function buildCodingBenchmarkManifest(
         source_url: url,
         ...(selected.score.date ? { date: selected.score.date } : {}),
         benchmarks,
+        ...(agent ? { agent } : {}),
       };
+    } else if (agent) {
+      models[canonicalId] = { canonical_id: canonicalId, display_name: displayName, benchmarks, agent };
     }
   }
 
@@ -251,16 +257,18 @@ export function buildCodingBenchmarkManifest(
   const byKey = new Map(Object.keys(supplement.models).map((id) => [idKey(id), id]));
   for (const flagship of COVERAGE_FLAGSHIPS) {
     const found = byKey.get(idKey(flagship));
-    if (!found) { coverage[flagship] = { present: false, scored: false }; continue; }
+    if (!found) { coverage[flagship] = { present: false, rated: false, scored: false }; continue; }
+    const rated = !!models[found]?.agent;
     const have = Object.keys(scoresOf(supplement.models[found]!));
     coverage[flagship] = have.length > 0
-      ? { present: true, scored: true, benchmarks: have, ...(found !== flagship ? { id: found } : {}) }
-      : { present: true, scored: false, ...(found !== flagship ? { id: found } : {}) };
+      ? { present: true, rated, scored: true, benchmarks: have, ...(found !== flagship ? { id: found } : {}) }
+      : { present: true, rated, scored: false, ...(found !== flagship ? { id: found } : {}) };
   }
 
   const sourceText = JSON.stringify(supplement, null, 2);
   const sourceFetches = (supplement.provenance?.sources ?? [])
     .filter((entry) =>
+      entry.name === "arena:agent" ||
       entry.name === "cais_dashboard" ||
       entry.name === "swe_bench_leaderboard" ||
       entry.name === "hle_api" ||
@@ -272,7 +280,7 @@ export function buildCodingBenchmarkManifest(
     .map((entry) => ({ ...entry }));
 
   return {
-    schema_version: "1.1",
+    schema_version: "1.2",
     generated_at: options.generatedAt ?? supplement.generated_at ?? new Date().toISOString(),
     source: "supplement.json",
     metric: "swebench_pro",

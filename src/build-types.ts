@@ -26,6 +26,23 @@ export interface RouterAIModelEntry {
   reasoning: boolean;
 }
 
+interface ArenaVariant {
+  model_name: string;
+  effort: string | null;
+  rank: number;
+  date: string;
+}
+interface AgentValue {
+  score: number;
+  cost_per_task_usd: number | null;
+  output_tokens_per_task: number | null;
+}
+export interface AgentRating extends AgentValue, Omit<ArenaVariant, "model_name"> {
+  of: number;
+  source_url: string;
+  variants: (ArenaVariant & AgentValue & { score_ci_lower: number; score_ci_upper: number; session_count: number })[];
+}
+
 export interface ModelEntry {
   canonical_id: string;
   display_name?: string;
@@ -38,7 +55,11 @@ export interface ModelEntry {
     provider_doc?: string;
     model: Record<string, unknown>;
   };
+  arena_agent?: AgentRating;
+  arena_webdev?: ModelEntry["arena"];
   arena?: {
+    effort?: string | null;
+    variants?: (ArenaVariant & { leaderboard: string; elo: number; rating_lower: number; rating_upper: number; votes: number; license: string })[];
     elo: number;
     score: number;
     rank: number;
@@ -82,9 +103,7 @@ export interface ModelEntry {
 }
 
 /** One model's primary coding benchmark result for coding-benchmarks.json. */
-export interface CodingBenchmarkEntry {
-  canonical_id: string;
-  display_name: string;
+interface BenchmarkSelection {
   /** Stable machine-readable source key (for example, swebench_pro). */
   source: string;
   /** Human-readable benchmark name (for example, SWE-bench Pro). */
@@ -99,6 +118,12 @@ export interface CodingBenchmarkEntry {
   raw_score: number;
   source_url: string;
   date?: string;
+}
+
+export type CodingBenchmarkEntry = (BenchmarkSelection | { agent: AgentRating }) & {
+  agent?: AgentRating;
+  canonical_id: string;
+  display_name: string;
   /** Every coding benchmark this model has, each on its own scale (never mixed). */
   benchmarks: Record<string, { score: number; raw_score: number; date?: string }>;
   /** Cross-benchmark standing; absent when no benchmark with enough models covers the model. */
@@ -120,6 +145,7 @@ export interface CodingCoverageRow {
   /** The model exists in supplement.json. */
   present: boolean;
   /** It has at least one coding benchmark score. */
+  rated: boolean;
   scored: boolean;
   /** Id as spelled in supplement.json (when different from the key). */
   id?: string;
@@ -136,7 +162,7 @@ export interface CodingScaffoldRow {
 
 /** Compact manifest consumed by coding-model classifiers. */
 export interface CodingBenchmarkManifest {
-  schema_version: "1.1";
+  schema_version: "1.2";
   generated_at: string;
   /** The artifact from which all records were derived. */
   source: "supplement.json";

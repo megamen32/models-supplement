@@ -1,163 +1,111 @@
-/**
- * arena.ts — Fetch Arena AI + AlpacaEval LC scores.
- *
- * Two independent sources: Arena (real ELO rows only) and AlpacaEval LC
- * (winrates keyed by raw name; the build attaches them only to models that
- * are already known). Each fetcher returns {ok, records, error, stats}.
- *
- * This file does NOT touch the upstream catalog — it only produces scores.
- */
-
+import { canonicalId } from "./canonical";
+import type { ModelEntry } from "./build-types";
 import { sha256, type FetchStat } from "./provenance";
 import type { AlpacaLcEntry } from "./build-types";
 import { firstError, type SourceResult } from "./source";
-
-const ARENA_BASE = "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard";
-const CATEGORIES = ["text", "code"] as const;
-type Category = (typeof CATEGORIES)[number];
 
 const ALPACA_LC_URL =
   "https://raw.githubusercontent.com/tatsu-lab/alpaca_eval/main/" +
   "src/alpaca_eval/leaderboards/data_AlpacaEval_2/" +
   "weighted_alpaca_eval_gpt4_turbo_leaderboard.csv";
 
-const HIGH_CONFIDENCE_VOTES = 5000;
-const MEDIUM_CONFIDENCE_VOTES = 1000;
+const dataset = "lmarena-ai/leaderboard-dataset";
+export const ARENA_URL = `https://huggingface.co/datasets/${dataset}`;
+const boards = ["text", "code", "webdev", "agent"] as const;
+type Board = typeof boards[number];
+type Row = {
+  model_name: string; organization: string; license: string; rank: number; leaderboard_publish_date: string;
+} & ({ rating: number; rating_lower: number; rating_upper: number; vote_count: number }
+  | { score: number; score_ci_lower: number; score_ci_upper: number; session_count: number;
+      cost_per_task_p50: number | null; output_tokens_per_task_p50: number | null });
+export type ArenaEntry = Pick<ModelEntry, "arena" | "arena_webdev" | "arena_agent">;
 
-const VENDOR_PREFIXES = [
-  "anthropic/", "openai/", "google/", "meta/", "mistral/", "deepseek/",
-  "xai/", "cohere/", "qwen/", "alibaba/", "nvidia/", "01-ai/", "phind/",
-  "zerox/", "together/", "fireworks/", "perplexity/", "ai21/", "moonshotai/",
-  "zhipuai/", "xiaomi/",
-];
-
-export interface ArenaEntry {
-  leaderboard: Category;
-  rank: number;
-  elo: number;
-  ci: number;
-  votes: number;
-  vendor: string;
-  license: string;
-  score: number;
-  confidence: "high" | "medium" | "low";
-  categories: string[];
-  lastUpdated?: string;
-  sourceUrl?: string;
-  fetchedAt?: string;
-  sources: string[];
-  /** Never set by this module; AlpacaEval is a separate source. */
-  alpaca_lc?: AlpacaLcEntry;
-}
-
-export interface ArenaData {
-  [normalizedModelName: string]: ArenaEntry;
-}
-
-interface RawArenaModel {
-  rank: number;
-  model: string;
-  vendor: string;
-  score: number;
-  ci: number;
-  votes: number;
-  license: string;
-}
-
-interface RawArenaResponse {
-  meta: {
-    leaderboard: string;
-    model_count: number;
-    last_updated?: string;
-    source_url?: string;
-    fetched_at?: string;
-  };
-  models: RawArenaModel[];
-}
-
-const CATEGORY_TASK_MAP: Record<Category, string[]> = {
-  text: ["default", "review", "documentation", "debugging"],
-  code: ["coding"],
-};
-
-function normalizeName(raw: string): string {
-  let n = raw.toLowerCase().trim();
-  for (const p of VENDOR_PREFIXES) {
-    if (n.startsWith(p)) { n = n.slice(p.length); break; }
-  }
-  return n;
-}
-
-async function fetchArenaLeaderboards(): Promise<{
-  data: Record<Category, RawArenaResponse>;
-  stats: Record<Category, FetchStat>;
-}> {
-  const data: Partial<Record<Category, RawArenaResponse>> = {};
-  const stats: Partial<Record<Category, FetchStat>> = {};
-  for (const cat of CATEGORIES) {
-    const url = `${ARENA_BASE}?name=${cat}`;
-    const t0 = performance.now();
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-      if (!res.ok) {
-        console.warn(`[arena] ${cat} failed: HTTP ${res.status}`);
-        stats[cat] = {
-          url, fetched_at: new Date().toISOString(),
-          duration_ms: Math.round(performance.now() - t0),
-          bytes: 0, sha256: "", ok: false, error: `HTTP ${res.status}`,
-        };
-        continue;
-      }
-      const text = await res.text();
-      data[cat] = JSON.parse(text) as RawArenaResponse;
-      stats[cat] = {
-        url, fetched_at: new Date().toISOString(),
-        duration_ms: Math.round(performance.now() - t0),
-        bytes: text.length, sha256: sha256(text), ok: true,
-      };
-      console.log(`[arena] ${cat}: ${data[cat]?.models.length ?? 0} models (${text.length}B)`);
-    } catch (e) {
-      console.warn(`[arena] ${cat} error: ${e}`);
-      stats[cat] = {
-        url, fetched_at: new Date().toISOString(),
-        duration_ms: Math.round(performance.now() - t0),
-        bytes: 0, sha256: "", ok: false, error: String(e),
-      };
+export function parseArenaLeaderboard(board: Board, rows: Row[], fetched_at?: string): Record<string, ArenaEntry> {
+  const result: Record<string, ArenaEntry> = {};
+  const ratings = rows.flatMap(r => "rating" in r && r.rating > 0 ? [r.rating] : []);
+  const min = Math.min(...ratings);
+  const range = Math.max(...ratings) - min || 1;
+  for (const r of rows) {
+    const suffix = r.model_name.match(/\s*\((minimal|low|medium|high|xhigh|max|none)\)$/i);
+    const name = r.model_name.slice(0, suffix?.index);
+    const id = canonicalId(null, name) ?? canonicalId(r.organization, name);
+    if (!id || !Number.isFinite(r.rank)) continue;
+    const common = { model_name: r.model_name, effort: suffix?.[1] ?? null, rank: r.rank, date: r.leaderboard_publish_date };
+    if (board === "agent") {
+      if (!("score" in r) || !Number.isFinite(r.score)) continue;
+      const variant = { ...common, score: r.score, score_ci_lower: r.score_ci_lower, score_ci_upper: r.score_ci_upper,
+        session_count: r.session_count, cost_per_task_usd: r.cost_per_task_p50, output_tokens_per_task: r.output_tokens_per_task_p50 };
+      const entry = result[id] ??= {};
+      const variants = [...(entry.arena_agent?.variants ?? []), variant].sort((a,b) => b.score - a.score || a.rank - b.rank);
+      const { score, rank, effort, cost_per_task_usd, output_tokens_per_task, date } = variants[0];
+      entry.arena_agent = { score, rank, of: rows.length, effort, cost_per_task_usd, output_tokens_per_task, variants, date, source_url: ARENA_URL };
+    } else {
+      if (!("rating" in r) || !(r.rating > 0)) continue;
+      const variant = { ...common, leaderboard: board, elo: r.rating, rating_lower: r.rating_lower, rating_upper: r.rating_upper,
+        votes: r.vote_count, license: r.license };
+      const entry = result[id] ??= {};
+      const field = board === "webdev" ? "arena_webdev" : "arena";
+      const variants = [...(entry[field]?.variants ?? []), variant].sort((a,b) => b.elo - a.elo || a.rank - b.rank);
+      const best = variants[0];
+      entry[field] = { ...best, variants, ci: (best.rating_upper - best.rating_lower) / 2,
+        score: Math.round((0.4 + 0.58 * ((best.elo - min) / range)) * 10000) / 10000,
+        confidence: best.votes >= 5000 ? "high" : best.votes >= 1000 ? "medium" : "low",
+        sources: ["arena"], last_updated: best.date, fetched_at };
     }
   }
-  return { data: data as Record<Category, RawArenaResponse>, stats: stats as Record<Category, FetchStat> };
+  return result;
 }
 
-/** Pure: one arena leaderboard -> records keyed by vendor-stripped lower-case model name. */
-export function parseArenaLeaderboard(cat: Category, lb: RawArenaResponse): Record<string, ArenaEntry> {
-  const result: Record<string, ArenaEntry> = {};
-  if (!lb?.models?.length) return result;
-  const scores = lb.models.map((m) => m.score);
-  const minElo = Math.min(...scores);
-  const eloRange = Math.max(...scores) - minElo || 1;
-  for (const m of lb.models) {
-    if (!(m.score > 0)) continue; // no real arena score, no record
-    const confidence: "high" | "medium" | "low" =
-      m.votes >= HIGH_CONFIDENCE_VOTES ? "high" :
-      m.votes >= MEDIUM_CONFIDENCE_VOTES ? "medium" : "low";
-    result[normalizeName(m.model)] = {
-      leaderboard: cat,
-      rank: m.rank,
-      elo: m.score,
-      ci: m.ci,
-      votes: m.votes,
-      vendor: m.vendor,
-      license: m.license,
-      score: Math.round((0.4 + 0.58 * ((m.score - minElo) / eloRange)) * 10000) / 10000,
-      confidence,
-      categories: CATEGORY_TASK_MAP[cat],
-      lastUpdated: lb.meta?.last_updated,
-      sourceUrl: lb.meta?.source_url,
-      fetchedAt: lb.meta?.fetched_at,
-      sources: ["arena"],
-    };
+// Preserve code precedence for the legacy field and retain both sets of variants.
+export function mergeArena(parts: Record<string, ArenaEntry>[]) {
+  const records: Record<string, ArenaEntry> = {};
+  for (const part of parts) for (const [id, entry] of Object.entries(part)) {
+    const prev = records[id];
+    records[id] = { ...prev, ...entry };
+    if (prev?.arena && entry.arena) records[id].arena = { ...entry.arena,
+      variants: [...(entry.arena.variants ?? []), ...(prev.arena.variants ?? [])] };
   }
-  return result;
+  return records;
+}
+
+async function fetchBoard(board: Board) {
+  const stats: FetchStat[] = [];
+  const rows: Row[] = [];
+  let total = Infinity;
+  while (rows.length < total) {
+    const params = new URLSearchParams({ dataset, config: board === "code" ? "text" : board, split: "latest",
+      where: `"category"='${board === "code" ? "coding" : "overall"}'`, offset: String(rows.length), length: "100" });
+    const url = `https://datasets-server.huggingface.co/filter?${params}`;
+    const start = performance.now();
+    const stat: FetchStat = { name: `arena:${board}`, url, fetched_at: new Date().toISOString(), duration_ms: 0, bytes: 0, sha256: "", ok: false };
+    stats.push(stat);
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      stat.bytes = Buffer.byteLength(text);
+      stat.sha256 = sha256(text);
+      const page = JSON.parse(text) as { num_rows_total: number; rows: { row: Row }[] };
+      if (!Number.isInteger(page.num_rows_total) || (!page.rows.length && page.num_rows_total !== 0)) throw new Error("invalid Arena page");
+      total = page.num_rows_total;
+      rows.push(...page.rows.map(x => x.row));
+      stat.ok = true;
+    } catch (e) {
+      stat.error = String(e);
+      break;
+    } finally {
+      stat.duration_ms = Math.round(performance.now() - start);
+    }
+  }
+  console.log(`[arena] ${board}: ${rows.length} rows`);
+  return { stats, records: parseArenaLeaderboard(board, rows, stats[0].fetched_at) };
+}
+
+export async function fetchArena(): Promise<SourceResult<Record<string, ArenaEntry>>> {
+  const parts = await Promise.all(boards.map(fetchBoard));
+  const stats = parts.flatMap(p => p.stats);
+  const ok = stats.every(s => s.ok);
+  return { ok, stats, records: ok ? mergeArena(parts.map(p => p.records)) : {}, error: ok ? undefined : firstError(stats) };
 }
 
 /** Pure: AlpacaEval CSV -> length-controlled winrates keyed by the raw model name (lower-case). */
@@ -185,16 +133,6 @@ export function parseAlpacaCsv(text: string): Record<string, AlpacaLcEntry> {
     };
   }
   return out;
-}
-
-/** Arena is ok only when both leaderboards were fetched. */
-export async function fetchArena(): Promise<SourceResult<Record<string, ArenaEntry>>> {
-  const { data, stats } = await fetchArenaLeaderboards();
-  const statList = CATEGORIES.map((c) => ({ name: `arena:${c}`, ...stats[c] }));
-  const ok = CATEGORIES.every((c) => stats[c]?.ok && data[c]);
-  const records: Record<string, ArenaEntry> = {};
-  if (ok) for (const cat of CATEGORIES) Object.assign(records, parseArenaLeaderboard(cat, data[cat]));
-  return { ok, records, error: ok ? undefined : firstError(statList), stats: statList };
 }
 
 export async function fetchAlpaca(): Promise<SourceResult<Record<string, AlpacaLcEntry>>> {

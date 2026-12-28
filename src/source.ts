@@ -28,7 +28,7 @@ export interface SourceState {
 
 /** Entry fields owned by each source. */
 export const SOURCE_FIELDS: Record<string, string[]> = {
-  arena: ["arena"],
+  arena: ["arena", "arena_agent", "arena_webdev"],
   alpaca_lc: ["alpaca_lc"],
   routerai: ["routerai"],
   hle: ["hle", "swebench_pro"],
@@ -40,7 +40,7 @@ export const SOURCE_FIELDS: Record<string, string[]> = {
 
 /** Fetch-stat names (provenance.sources) each source is recorded under. */
 export const SOURCE_STAT_NAMES: Record<string, string[]> = {
-  arena: ["arena:text", "arena:code"],
+  arena: ["arena:text", "arena:code", "arena:webdev", "arena:agent"],
   alpaca_lc: ["alpaca_lc"],
   routerai: ["routerai:models"],
   hle: ["cais_dashboard"],

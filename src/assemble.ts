@@ -92,14 +92,8 @@ export function assemble(i: AssembleInput): AssembleOutput {
 
   // Arena: only real arena rows.
   if (i.arena.ok) {
-    for (const [key, e] of Object.entries(i.arena.records)) {
-      const cid = canonicalId(e.vendor, key);
-      if (!cid || !(e.elo > 0)) continue;
-      ensure(fresh, cid, displayNameFromRaw(key)).arena = {
-        elo: e.elo, score: e.score, rank: e.rank, leaderboard: e.leaderboard, ci: e.ci, votes: e.votes,
-        confidence: e.confidence, license: e.license, sources: e.sources,
-        last_updated: e.lastUpdated, fetched_at: e.fetchedAt,
-      };
+    for (const [id, fields] of Object.entries(i.arena.records)) {
+      Object.assign(ensure(fresh, id, displayNameFromRaw(id.split("/")[1])), fields);
     }
   }
   finish("arena", i.arena, carry("arena", i.arena));

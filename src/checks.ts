@@ -110,7 +110,7 @@ export function runChecks(input: CheckInput): CheckReport {
   // Models view stats
   const models = input.models ?? {};
   const totalModels = Object.keys(models).length;
-  let withModelsDev = 0, withArena = 0, withAlpaca = 0, withRouterai = 0, withHle = 0;
+  let withModelsDev = 0, withArena = 0, agentRows = 0, withAlpaca = 0, withRouterai = 0, withHle = 0;
   let withSwePro = 0, withSweVerified = 0, withSweLite = 0, withSweMulti = 0;
   let arenaMissing = 0, routeraiMissing = 0;
   let routeraiWithUsd = 0;
@@ -118,6 +118,7 @@ export function runChecks(input: CheckInput): CheckReport {
   for (const [cid, m] of Object.entries(models)) {
     if (m.models_dev) withModelsDev++;
     if (m.arena) withArena++;
+    agentRows += m.arena_agent?.variants.length ?? 0;
     if (m.alpaca_lc) withAlpaca++;
     if (m.routerai) {
       withRouterai++;
@@ -162,6 +163,7 @@ export function runChecks(input: CheckInput): CheckReport {
     });
   }
 
+  if (agentRows < 30) issue("arena", "arena_agent_underflow", `arena agent has ${agentRows} rows, expected >= 30`);
   if (withArena < MIN_ARENA) {
     issue("arena", "arena_underflow", `arena has ${withArena} real entries, expected >= ${MIN_ARENA}`);
   }

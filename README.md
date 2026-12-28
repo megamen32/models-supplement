@@ -13,7 +13,7 @@ the same shape as models.dev):
 | Source | What | Why it's not in upstream |
 |--------|------|--------------------------|
 | models.dev | Base provider/model catalog, capabilities, limits, and pricing | Canonical base data |
-| Arena AI leaderboard | Real ELO rows only (text + code) | Upstream doesn't track arena |
+| [Arena](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) | Text (overall and coding), WebDev and Agent (overall) | Human preferences and real agent sessions |
 | AlpacaEval 2.0 LC | Length-controlled winrate, attached only to models already known | Upstream doesn't track alpaca |
 | RouterAI (routerai.ru) | 300+ LLM models with RUB pricing | Russian provider, not in upstream |
 | HLE (Humanity's Last Exam) | Frontier expert-level benchmark (CAIS) | Hard-to-find in upstream |
@@ -84,12 +84,20 @@ alias, or when an id starts with `~`. **Ids changed relative to schema 2.0**
 (about 450 twin and fabricated ids merged or removed); consumers keyed by an old
 dashed id should look up the models.dev spelling.
 
-## Output schema (v3.0, model-centric)
+Arena data and test fixtures are adapted from [Arena’s official leaderboard dataset](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+We canonicalize names, group reasoning efforts and normalize Elo per board.
+`arena` keeps the coding result when both text categories exist; `variants`
+retains both boards. `arena_webdev` uses the same Elo format. The highest Elo
+on each board or highest agent score wins; `effort` names that setting (null
+when unspecified). Named modes such as `(Instant)` keep separate model IDs.
+
+## Output schema (v3.1, model-centric)
 
 ```ts
 {
   generated_at: string,
-  schema_version: "3.0",
+  schema_version: "3.1",
   provenance: { git, env, sources: FetchStat[], output_sha256, dry_run },
   currency: { usd_rub, source, fetched_at } | null,   // carried when RouterAI failed
   models: {
@@ -98,7 +106,9 @@ dashed id should look up the models.dev spelling.
       vendor: "anthropic",
       display_name: "Claude Opus 4.6",
       models_dev?:  { provider_id, provider_name, model: { /* models.dev fields */ } },
-      arena?:       { elo, score, rank, leaderboard, ci, votes, confidence, license, sources, last_updated, fetched_at },
+      arena_agent?: { score, rank, of, effort, cost_per_task_usd, output_tokens_per_task, variants, date, source_url },
+      arena_webdev?: /* same shape as arena */ ArenaElo,
+      arena?:       { effort, variants, elo, score, rank, leaderboard, ci, votes, confidence, license, sources, last_updated, fetched_at },
       alpaca_lc?:   { winrate, lc_winrate, n },
       routerai?:    { id, name, description, context_length, input_rub_per_token, output_rub_per_token,
                        input_usd_per_1m, output_usd_per_1m, supports_vision, supports_tools,
@@ -122,7 +132,7 @@ Each `models[]` entry only has sub-records for sources that contain the model.
 ## Coding benchmark manifest
 
 `coding-benchmarks.json` answers "how well does each model write code". It is
-generated from the completed `supplement.json` (schema `1.1`; the 1.0 keys and
+generated from the completed `supplement.json` (schema `1.2`; the 1.0 keys and
 every per-model field are unchanged, new fields are additions).
 
 - `models[id]` keeps the old primary row (`source`, `benchmark`, `normalized_score`,
@@ -135,12 +145,18 @@ every per-model field are unchanged, new fields are additions).
   per-benchmark **percentiles** (0–100, one decimal) among models that have that
   benchmark, `basis` lists the benchmarks that went in (a benchmark needs at least
   5 ranked models), `rank` is 1 = best (ties share a rank). A model with no coding
-  benchmark has no `coding` and is not in `models` — never a guess.
+  standing has no `coding`.
+- `models[id].agent` copies `arena_agent` only when Arena reports real sessions.
+  `score` is signed; `rank` is Arena’s rank and `of` counts all leaderboard rows,
+  including efforts. Cost in USD and output tokens are medians per task. Each
+  variant retains its original name, effort, score, confidence bounds, session
+  count, rank, date and medians. Agent-only rows have empty `benchmarks` and
+  omit the primary benchmark fields. Agent scores never enter `coding.score`.
 - `metrics`: the benchmarks used for `coding.score`.
 - `scaffolds`: leaderboard rows that are agent scaffolds, not models (names with
   `" + "`, `agent`, `lingxi`, `cortexa`, `w/ review`). Listed here, never ranked.
 - `coverage`: the current flagships (fixed list in `src/coding-benchmarks.ts`) with
-  `present` (in the catalog), `scored` (has a coding score) and `benchmarks`.
+  `present` (in the catalog), `rated` (has `agent`), `scored` (has a benchmark) and `benchmarks`.
   `scored: false` is a data gap — leaderboards lag new models — not a bad model.
 
 The manifest also records the SHA-256 of the exact `supplement.json` bytes, the
@@ -182,7 +198,7 @@ bun src/build.ts --dry-run    # preview only, no file written
 Mirrors the manifest + sanity-check + diff-gate pattern from `llm-inference-benchmark` (Happynood, 2025).
 
 - **`provenance` block in output** — git commit/branch/dirty, bun/node version, per-source URL+bytes+SHA-256+duration, final artifact SHA-256.
-- **Sanity checks** — `src/checks.ts`. A source whose live fetch **succeeded** but collapsed is an error (real Arena rows < 50, RouterAI < 50, HLE < 5, SWE-bench Verified < 20); a **stale or absent** source is a warning (`source_stale`, `source_absent`) and its carried data is judged only as a warning. Errors also for a bad id, duplicate ids (dot/dash or vendor-alias twins, `~` ids) and schema drift. Warnings for SWE-bench Lite/Multilingual underflow and unmatched names.
+- **Sanity checks** — `src/checks.ts`. A source whose live fetch **succeeded** but collapsed is an error (real Arena entries < 50, Agent rows < 30, RouterAI < 50, HLE < 5, SWE-bench Verified < 20); a **stale or absent** source is a warning (`source_stale`, `source_absent`) and its carried data is judged only as a warning. Errors also for a bad id, duplicate ids (dot/dash or vendor-alias twins, `~` ids) and schema drift. Warnings for SWE-bench Lite/Multilingual underflow and unmatched names.
 - **CI** — `.github/workflows/build.yml` runs `bun test`, the build, then `bun src/diff.ts` between `HEAD:supplement.json` and the new build (fails if any per-source count dropped >30%; skipped once when `schema_version` changed).
 
 ```bash
