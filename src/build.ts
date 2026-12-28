@@ -30,7 +30,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fetchAlpaca, fetchArena } from "./arena";
+import { ARENA_URL, fetchAlpaca, fetchArena } from "./arena";
 import { fetchRouterAI } from "./routerai";
 import { fetchHLE, fetchSWEbench } from "./scores";
 import { fetchAider, fetchLiveBench, fetchTerminalBench } from "./coding-sources";
@@ -44,7 +44,7 @@ import type { ModelEntry, Unmatched } from "./build-types";
 
 interface Supplement {
   generated_at: string;
-  schema_version: "3.0";
+  schema_version: "3.1";
   provenance: {
     git: { commit: string | null; dirty: boolean; branch: string | null };
     env: ReturnType<typeof getEnvFingerprint>;
@@ -65,7 +65,7 @@ interface Supplement {
 
 const SOURCE_URLS: Record<string, string> = {
   upstream: MODELS_DEV_URL,
-  arena: "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard",
+  arena: ARENA_URL,
   alpaca_lc: "https://raw.githubusercontent.com/tatsu-lab/alpaca_eval/main/src/alpaca_eval/leaderboards/data_AlpacaEval_2/weighted_alpaca_eval_gpt4_turbo_leaderboard.csv",
   routerai: "https://routerai.ru/api/v1/models",
   hle: "https://dashboard.safe.ai/api/models",
@@ -232,7 +232,7 @@ async function main() {
     provenance: Omit<Supplement["provenance"], "output_sha256" | "dry_run">;
   } = {
     generated_at: generatedAt,
-    schema_version: "3.0",
+    schema_version: "3.1",
     provenance: { git, env, sources: fetchStats },
     currency,
     models,
@@ -265,7 +265,17 @@ async function main() {
     },
   };
 
+  const supplementBytes = JSON.stringify(supplement, null, 2);
+  const codingManifest = buildCodingBenchmarkManifest(supplement, {
+    sourceSha256: sha256(supplementBytes),
+    generatedAt: supplement.generated_at,
+  });
   if (dryRun) {
+    console.log(`arena: ${supplement.sources.arena.status}`);
+    for (const [id, coverage] of Object.entries(codingManifest.coverage)) {
+      const agent = codingManifest.models[coverage.id ?? id]?.agent;
+      console.log(`  ${id}: ${agent ? `agent ${agent.score.toFixed(3)} #${agent.rank} ${agent.effort ?? ""} $${agent.cost_per_task_usd?.toFixed(2) ?? "?"}` : "unrated"}`);
+    }
     printDryRunSummary(supplement);
     console.log(`\n=== dry-run done in ${buildMs}ms (no file written) ===`);
     if (!report.ok) {
@@ -280,11 +290,6 @@ async function main() {
     process.exit(1);
   }
 
-  const supplementBytes = JSON.stringify(supplement, null, 2);
-  const codingManifest = buildCodingBenchmarkManifest(supplement, {
-    sourceSha256: sha256(supplementBytes),
-    generatedAt: supplement.generated_at,
-  });
   // The manifest is machine-consumed and generated on every build; keep it
   // compact so it stays below repository file-size/line-count limits.
   const codingManifestBytes = JSON.stringify(codingManifest);

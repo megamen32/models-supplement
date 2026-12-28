@@ -54,12 +54,12 @@ test("coding.score is the mean of per-benchmark percentiles; scaffolds are liste
 
 test("coverage names the flagships and says which have a coding score", () => {
   const models = fixture();
-  models["anthropic/claude-opus-5-5"] = m("anthropic/claude-opus-5-5", { hle: { score: 0.5, raw_score: 50 } });
-  models["xai/grok-4.7"] = m("xai/grok-4.7", ver(55));
+  models["anthropic/claude-opus-5-6"] = m("anthropic/claude-opus-5-6", { hle: { score: 0.5, raw_score: 50 } });
+  models["zhipuai/glm-5.4"] = m("zhipuai/glm-5.4", ver(55));
   const out = buildCodingBenchmarkManifest({ generated_at: "t", models }, { generatedAt: "t" });
   expect(Object.keys(out.coverage)).toHaveLength(12);
   expect(COVERAGE_FLAGSHIPS).toHaveLength(12);
-  expect(out.coverage["anthropic/claude-opus-5.5"]).toEqual({ present: true, scored: false, id: "anthropic/claude-opus-5-5" });
-  expect(out.coverage["x-ai/grok-4.7"]).toMatchObject({ present: true, scored: true, benchmarks: ["swe_bench_verified"], id: "xai/grok-4.7" });
-  expect(out.coverage["openai/gpt-6-astra"]).toEqual({ present: false, scored: false });
+  expect(out.coverage["anthropic/claude-opus-5.6"]).toEqual({ present: true, rated: false, scored: false, id: "anthropic/claude-opus-5-6" });
+  expect(out.coverage["z-ai/glm-5.4"]).toMatchObject({ present: true, scored: true, benchmarks: ["swe_bench_verified"], id: "zhipuai/glm-5.4" });
+  expect(out.coverage["openai/gpt-6.3-astra"]).toEqual({ present: false, rated: false, scored: false });
 });

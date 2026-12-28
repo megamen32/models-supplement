@@ -28,7 +28,7 @@ test("a live source that collapsed is still an error", () => {
     ...base, models: models(3),
     sources: { arena: okSrc, routerai: okSrc, hle: okSrc, swe_bench_leaderboard: okSrc, alpaca_lc: okSrc },
   });
-  expect(r.errors.map((e) => e.code)).toEqual(expect.arrayContaining(["arena_underflow", "routerai_underflow", "hle_underflow"]));
+  expect(r.errors.map((e) => e.code)).toEqual(expect.arrayContaining(["arena_underflow", "arena_agent_underflow", "routerai_underflow", "hle_underflow"]));
 });
 
 test("duplicate ids fail the check", () => {

@@ -57,7 +57,7 @@ test("no previous file: failed sources add nothing and are absent", () => {
 test("alpaca rows matching no known model are dropped; arena field only with real elo", () => {
   const out = assemble(input({
     alpaca: { ok: true, stats: [], records: { "nullmodel": { winrate: 1, lc_winrate: 1, n: 1 }, "claude-opus-5.5": { winrate: 0.5, lc_winrate: 0.6, n: 800 } } },
-    arena: { ok: true, stats: [], records: { "claude-opus-5-5": { elo: 1500, score: 0.9, rank: 1, leaderboard: "text", ci: 1, votes: 10, vendor: "Anthropic", license: "", confidence: "low", categories: [], sources: ["arena"] } } },
+    arena: { ok: true, stats: [], records: { "anthropic/claude-opus-5.5": { arena: { elo: 1500, score: 0.9, rank: 1, leaderboard: "text", ci: 1, votes: 10, license: "", confidence: "low", sources: ["arena"] } } } },
   }));
   expect(Object.keys(out.models)).toEqual(["anthropic/claude-opus-5-5"]);
   const m = out.models["anthropic/claude-opus-5-5"];
